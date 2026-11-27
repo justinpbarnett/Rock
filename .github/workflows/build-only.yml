@@ -125,6 +125,14 @@ jobs:
       # lockfiles (explicit paths, not **/package-lock.json). Save reuses the
       # restore step's cache-primary-key. npm ci --prefer-offline --cache uses
       # the restored download folder and does not need node_modules.
+      #
+      # E2: also cache each package's build outputs and skip install+build on a
+      # hit. Keys use hashFiles of that package's source + lockfile, with
+      # node_modules/dist/.cache/bin/obj excluded. Keys are restored before
+      # npm ci, so those folders are not on disk at hash time; the exclusions
+      # are belt and suspenders. Obsidian.Blocks also keys on Obsidian sources
+      # because it compiles against that framework. Save reuses cache-primary-key
+      # so a post-build hashFiles cannot pick up node_modules.
       - name: Compute npm cache key
         id: npm-key
         run: |
@@ -139,27 +147,65 @@ jobs:
           path: ${{ steps.npm-key.outputs.dir }}
           key: ${{ inputs.cache_prefix }}-npmcache-${{ runner.os }}-${{ hashFiles('Rock.JavaScript/package-lock.json', 'Rock.JavaScript.EditorJs/package-lock.json', 'Rock.JavaScript.Obsidian/package-lock.json', 'Rock.JavaScript.Obsidian.Blocks/package-lock.json', 'Rock.Frontend.Styles/package-lock.json') }}
 
+      - name: Restore Rock.JavaScript build outputs
+        id: jsout-js
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            RockWeb/Scripts/Rock/realtime.js
+            RockWeb/Scripts/Rock/realtime.js.map
+            RockWeb/Scripts/Rock/plyr.js
+            RockWeb/Scripts/Rock/plyr.js.map
+            RockWeb/Scripts/Rock/streamchat.js
+            RockWeb/Scripts/Rock/streamchat.js.map
+            RockWeb/Scripts/Rock/Monaco
+          key: "${{ inputs.cache_prefix }}-jsout-javascript-${{ runner.os }}-${{ hashFiles('Rock.JavaScript/**', '!Rock.JavaScript/node_modules/**', '!Rock.JavaScript/**/.cache/**', '!Rock.JavaScript/bin/**', '!Rock.JavaScript/obj/**') }}"
+
       - name: Install Rock.JavaScript Dependencies
+        if: steps.jsout-js.outputs.cache-hit != 'true'
         working-directory: Rock.JavaScript
         run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
 
       - name: Build Rock.JavaScript
+        if: steps.jsout-js.outputs.cache-hit != 'true'
         working-directory: Rock.JavaScript
         run: npm run build
 
+      - name: Restore Rock.JavaScript.EditorJs build outputs
+        id: jsout-editorjs
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            RockWeb/Scripts/Rock/UI/structuredcontenteditor
+          key: "${{ inputs.cache_prefix }}-jsout-editorjs-${{ runner.os }}-${{ hashFiles('Rock.JavaScript.EditorJs/**', '!Rock.JavaScript.EditorJs/node_modules/**', '!Rock.JavaScript.EditorJs/**/.cache/**', '!Rock.JavaScript.EditorJs/bin/**', '!Rock.JavaScript.EditorJs/obj/**') }}"
+
       - name: Install Rock.JavaScript.EditorJs Dependencies
+        if: steps.jsout-editorjs.outputs.cache-hit != 'true'
         working-directory: Rock.JavaScript.EditorJs
         run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
 
       - name: Build Rock.JavaScript.EditorJs
+        if: steps.jsout-editorjs.outputs.cache-hit != 'true'
         working-directory: Rock.JavaScript.EditorJs
         run: npm run build
 
+      - name: Restore Rock.JavaScript.Obsidian build outputs
+        id: jsout-obsidian
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            Rock.JavaScript.Obsidian/dist
+            RockWeb/Obsidian
+            !RockWeb/Obsidian/Blocks
+          key: "${{ inputs.cache_prefix }}-jsout-obsidian-${{ runner.os }}-${{ hashFiles('Rock.JavaScript.Obsidian/**', '!Rock.JavaScript.Obsidian/node_modules/**', '!Rock.JavaScript.Obsidian/dist/**', '!Rock.JavaScript.Obsidian/**/.cache/**', '!Rock.JavaScript.Obsidian/coverage/**', '!Rock.JavaScript.Obsidian/bin/**', '!Rock.JavaScript.Obsidian/obj/**') }}"
+
       - name: Install Rock.JavaScript.Obsidian Dependencies
+        if: steps.jsout-obsidian.outputs.cache-hit != 'true'
         working-directory: Rock.JavaScript.Obsidian
         run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
 
       - name: Build Rock.JavaScript.Obsidian
+        if: steps.jsout-obsidian.outputs.cache-hit != 'true'
         working-directory: Rock.JavaScript.Obsidian
         run: npm run build
 
@@ -167,11 +213,22 @@ jobs:
       # files under RockWeb/Obsidian/Blocks), so without this the artifact ships a
       # site with no Obsidian blocks at all. Must run after Rock.JavaScript.Obsidian,
       # which it imports its framework types from.
+      - name: Restore Rock.JavaScript.Obsidian.Blocks build outputs
+        id: jsout-blocks
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            Rock.JavaScript.Obsidian.Blocks/dist
+            RockWeb/Obsidian/Blocks
+          key: "${{ inputs.cache_prefix }}-jsout-blocks-${{ runner.os }}-${{ hashFiles('Rock.JavaScript.Obsidian.Blocks/**', '!Rock.JavaScript.Obsidian.Blocks/node_modules/**', '!Rock.JavaScript.Obsidian.Blocks/dist/**', '!Rock.JavaScript.Obsidian.Blocks/**/.cache/**', '!Rock.JavaScript.Obsidian.Blocks/coverage/**', '!Rock.JavaScript.Obsidian.Blocks/bin/**', '!Rock.JavaScript.Obsidian.Blocks/obj/**', 'Rock.JavaScript.Obsidian/**', '!Rock.JavaScript.Obsidian/node_modules/**', '!Rock.JavaScript.Obsidian/dist/**', '!Rock.JavaScript.Obsidian/**/.cache/**', '!Rock.JavaScript.Obsidian/coverage/**') }}"
+
       - name: Install Rock.JavaScript.Obsidian.Blocks Dependencies
+        if: steps.jsout-blocks.outputs.cache-hit != 'true'
         working-directory: Rock.JavaScript.Obsidian.Blocks
         run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
 
       - name: Build Rock.JavaScript.Obsidian.Blocks
+        if: steps.jsout-blocks.outputs.cache-hit != 'true'
         working-directory: Rock.JavaScript.Obsidian.Blocks
         run: npm run build
 
@@ -188,13 +245,23 @@ jobs:
       #
       # Guarded on the lockfile because Rock.Frontend.Styles does not exist on the
       # 18.4.1 line, and this workflow still builds that branch for the pr-* fleet.
-      - name: Install Rock.Frontend.Styles Dependencies
+      - name: Restore Rock.Frontend.Styles build outputs
+        id: jsout-styles
         if: hashFiles('Rock.Frontend.Styles/package-lock.json') != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            Rock.Frontend.Styles/dist
+            RockWeb/Styles/styles-v2
+          key: "${{ inputs.cache_prefix }}-jsout-styles-${{ runner.os }}-${{ hashFiles('Rock.Frontend.Styles/**', '!Rock.Frontend.Styles/node_modules/**', '!Rock.Frontend.Styles/dist/**', '!Rock.Frontend.Styles/obj/**') }}"
+
+      - name: Install Rock.Frontend.Styles Dependencies
+        if: hashFiles('Rock.Frontend.Styles/package-lock.json') != '' && steps.jsout-styles.outputs.cache-hit != 'true'
         working-directory: Rock.Frontend.Styles
         run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
 
       - name: Build Rock.Frontend.Styles
-        if: hashFiles('Rock.Frontend.Styles/package-lock.json') != ''
+        if: hashFiles('Rock.Frontend.Styles/package-lock.json') != '' && steps.jsout-styles.outputs.cache-hit != 'true'
         working-directory: Rock.Frontend.Styles
         run: npm run build
 
@@ -623,3 +690,53 @@ jobs:
         with:
           path: ${{ steps.npm-key.outputs.dir }}
           key: ${{ steps.js-cache.outputs.cache-primary-key }}
+
+      - name: Save Rock.JavaScript build outputs (seed runs only)
+        if: inputs.save_cache && steps.jsout-js.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            RockWeb/Scripts/Rock/realtime.js
+            RockWeb/Scripts/Rock/realtime.js.map
+            RockWeb/Scripts/Rock/plyr.js
+            RockWeb/Scripts/Rock/plyr.js.map
+            RockWeb/Scripts/Rock/streamchat.js
+            RockWeb/Scripts/Rock/streamchat.js.map
+            RockWeb/Scripts/Rock/Monaco
+          key: ${{ steps.jsout-js.outputs.cache-primary-key }}
+
+      - name: Save Rock.JavaScript.EditorJs build outputs (seed runs only)
+        if: inputs.save_cache && steps.jsout-editorjs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            RockWeb/Scripts/Rock/UI/structuredcontenteditor
+          key: ${{ steps.jsout-editorjs.outputs.cache-primary-key }}
+
+      - name: Save Rock.JavaScript.Obsidian build outputs (seed runs only)
+        if: inputs.save_cache && steps.jsout-obsidian.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Rock.JavaScript.Obsidian/dist
+            RockWeb/Obsidian
+            !RockWeb/Obsidian/Blocks
+          key: ${{ steps.jsout-obsidian.outputs.cache-primary-key }}
+
+      - name: Save Rock.JavaScript.Obsidian.Blocks build outputs (seed runs only)
+        if: inputs.save_cache && steps.jsout-blocks.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Rock.JavaScript.Obsidian.Blocks/dist
+            RockWeb/Obsidian/Blocks
+          key: ${{ steps.jsout-blocks.outputs.cache-primary-key }}
+
+      - name: Save Rock.Frontend.Styles build outputs (seed runs only)
+        if: inputs.save_cache && hashFiles('Rock.Frontend.Styles/package-lock.json') != '' && steps.jsout-styles.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Rock.Frontend.Styles/dist
+            RockWeb/Styles/styles-v2
+          key: ${{ steps.jsout-styles.outputs.cache-primary-key }}
