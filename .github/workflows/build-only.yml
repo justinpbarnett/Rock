@@ -120,17 +120,22 @@ jobs:
         with:
           node-version: "18"
 
-      - name: Cache JavaScript Dependencies
+      # E1: cache npm's download folder instead of node_modules (npm ci deletes
+      # node_modules, so that cache could never help). Key computed once, here,
+      # before any install, so the save step at the end reuses it exactly.
+      - name: Compute npm cache key
+        id: npm-key
+        run: |
+          $cacheDir = (npm config get cache).Trim()
+          "dir=$cacheDir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "npm cache dir: $cacheDir"
+
+      - name: Cache npm download folder
         id: js-cache
         uses: actions/cache/restore@v4
         with:
-          path: |
-            Rock.JavaScript/node_modules
-            Rock.JavaScript.Obsidian/node_modules
-            Rock.JavaScript.Obsidian.Blocks/node_modules
-            Rock.JavaScript.EditorJs/node_modules
-            Rock.Frontend.Styles/node_modules
-          key: ${{ inputs.cache_prefix }}-js-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}
+          path: ${{ steps.npm-key.outputs.dir }}
+          key: ${{ inputs.cache_prefix }}-npmcache-${{ runner.os }}-${{ hashFiles('Rock.JavaScript/package-lock.json', 'Rock.JavaScript.EditorJs/package-lock.json', 'Rock.JavaScript.Obsidian/package-lock.json', 'Rock.JavaScript.Obsidian.Blocks/package-lock.json', 'Rock.Frontend.Styles/package-lock.json') }}
 
       - name: Install Rock.JavaScript Dependencies
         working-directory: Rock.JavaScript
@@ -610,14 +615,9 @@ jobs:
           key: ${{ inputs.cache_prefix }}-nuget-${{ runner.os }}-${{ hashFiles('**/*.sln', '**/packages.config') }}
           path: ~/.nuget/packages
 
-      - name: Save JavaScript cache (seed runs only)
+      - name: Save npm download folder (seed runs only)
         if: inputs.save_cache && steps.js-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            Rock.JavaScript/node_modules
-            Rock.JavaScript.Obsidian/node_modules
-            Rock.JavaScript.Obsidian.Blocks/node_modules
-            Rock.JavaScript.EditorJs/node_modules
-            Rock.Frontend.Styles/node_modules
-          key: ${{ inputs.cache_prefix }}-js-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}
+          path: ${{ steps.npm-key.outputs.dir }}
+          key: ${{ steps.js-cache.outputs.cache-primary-key }}
