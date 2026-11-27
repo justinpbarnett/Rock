@@ -121,8 +121,10 @@ jobs:
           node-version: "18"
 
       # E1: cache npm's download folder instead of node_modules (npm ci deletes
-      # node_modules, so that cache could never help). Key computed once, here,
-      # before any install, so the save step at the end reuses it exactly.
+      # node_modules, so that cache could never help). Key uses only checked-in
+      # lockfiles (explicit paths, not **/package-lock.json). Save reuses the
+      # restore step's cache-primary-key. npm ci --prefer-offline --cache uses
+      # the restored download folder and does not need node_modules.
       - name: Compute npm cache key
         id: npm-key
         run: |
@@ -139,7 +141,7 @@ jobs:
 
       - name: Install Rock.JavaScript Dependencies
         working-directory: Rock.JavaScript
-        run: npm ci
+        run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
 
       - name: Build Rock.JavaScript
         working-directory: Rock.JavaScript
@@ -147,7 +149,7 @@ jobs:
 
       - name: Install Rock.JavaScript.EditorJs Dependencies
         working-directory: Rock.JavaScript.EditorJs
-        run: npm ci
+        run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
 
       - name: Build Rock.JavaScript.EditorJs
         working-directory: Rock.JavaScript.EditorJs
@@ -155,7 +157,7 @@ jobs:
 
       - name: Install Rock.JavaScript.Obsidian Dependencies
         working-directory: Rock.JavaScript.Obsidian
-        run: npm ci
+        run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
 
       - name: Build Rock.JavaScript.Obsidian
         working-directory: Rock.JavaScript.Obsidian
@@ -167,7 +169,7 @@ jobs:
       # which it imports its framework types from.
       - name: Install Rock.JavaScript.Obsidian.Blocks Dependencies
         working-directory: Rock.JavaScript.Obsidian.Blocks
-        run: npm ci
+        run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
 
       - name: Build Rock.JavaScript.Obsidian.Blocks
         working-directory: Rock.JavaScript.Obsidian.Blocks
@@ -189,7 +191,7 @@ jobs:
       - name: Install Rock.Frontend.Styles Dependencies
         if: hashFiles('Rock.Frontend.Styles/package-lock.json') != ''
         working-directory: Rock.Frontend.Styles
-        run: npm ci
+        run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
 
       - name: Build Rock.Frontend.Styles
         if: hashFiles('Rock.Frontend.Styles/package-lock.json') != ''
