@@ -253,7 +253,10 @@ jobs:
           path: |
             Rock.Frontend.Styles/dist
             RockWeb/Styles/styles-v2
-          key: "${{ inputs.cache_prefix }}-jsout-styles-${{ runner.os }}-${{ hashFiles('Rock.Frontend.Styles/**', '!Rock.Frontend.Styles/node_modules/**', '!Rock.Frontend.Styles/dist/**', '!Rock.Frontend.Styles/obj/**') }}"
+            RockWeb/Themes/NextGenCheckin
+            RockWeb/Themes/RockManagerNextGen
+            RockWeb/Themes/RockNextGen
+          key: "${{ inputs.cache_prefix }}-jsout-styles-themes-${{ runner.os }}-${{ hashFiles('Rock.Frontend.Styles/**', '!Rock.Frontend.Styles/node_modules/**', '!Rock.Frontend.Styles/dist/**', '!Rock.Frontend.Styles/obj/**') }}"
 
       - name: Install Rock.Frontend.Styles Dependencies
         if: hashFiles('Rock.Frontend.Styles/package-lock.json') != '' && steps.jsout-styles.outputs.cache-hit != 'true'
@@ -739,4 +742,7 @@ jobs:
           path: |
             Rock.Frontend.Styles/dist
             RockWeb/Styles/styles-v2
+            RockWeb/Themes/NextGenCheckin
+            RockWeb/Themes/RockManagerNextGen
+            RockWeb/Themes/RockNextGen
           key: ${{ steps.jsout-styles.outputs.cache-primary-key }}
