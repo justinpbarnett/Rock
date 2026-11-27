@@ -115,6 +115,19 @@ jobs:
           key: ${{ inputs.cache_prefix }}-nuget-${{ runner.os }}-${{ hashFiles('**/*.sln', '**/packages.config') }}
           path: ~/.nuget/packages
 
+      # E5: also cache the solution-level packages\ folder that
+      # `nuget restore RockWeb\packages.config -PackagesDirectory packages`
+      # fills. The existing nuget cache only covers ~/.nuget/packages
+      # (PackageReference). RockWeb's packages.config restore still has to
+      # populate packages\ on every run. Key is only the checked-in
+      # packages.config. Save reuses cache-primary-key.
+      - name: Cache RockWeb packages folder
+        id: packages-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: packages
+          key: ${{ inputs.cache_prefix }}-packages-${{ runner.os }}-${{ hashFiles('RockWeb/packages.config') }}
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -726,6 +739,13 @@ jobs:
         with:
           key: ${{ inputs.cache_prefix }}-nuget-${{ runner.os }}-${{ hashFiles('**/*.sln', '**/packages.config') }}
           path: ~/.nuget/packages
+
+      - name: Save RockWeb packages folder (seed runs only)
+        if: inputs.save_cache && steps.packages-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: packages
+          key: ${{ steps.packages-cache.outputs.cache-primary-key }}
 
       - name: Save npm download folder (seed runs only)
         if: inputs.save_cache && steps.js-cache.outputs.cache-hit != 'true'
