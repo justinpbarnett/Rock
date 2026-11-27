@@ -56,8 +56,10 @@ jobs:
           fi
           echo "OK: ${GITHUB_REPOSITORY}"
 
-  build:
-    name: Build and package RockWeb (build only)
+  # E6: JS and .NET run as parallel Windows jobs; assemble merges
+  # their outputs and keeps the same verify + package + manifest gate.
+  js:
+    name: Build JavaScript (parallel)
     needs: guard
     if: github.repository == 'justinpbarnett/Rock'
     runs-on: windows-latest
@@ -76,44 +78,6 @@ jobs:
 
       - name: Setup Git CRLF
         run: git config --global core.autocrlf true
-
-      # The runner image moves Visual Studio between major versions (the install
-      # root went 2022 -> 18), so pinning the version folder silently rots. Only
-      # vswhere.exe has a stable location; ask it where MSBuild actually landed.
-      # Runs before the npm builds so a bad image fails in seconds, not minutes.
-      - name: Locate MSBuild
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
-          if (!(Test-Path $vswhere)) { throw "vswhere.exe not found at $vswhere" }
-
-          $msbuild = & $vswhere -latest -products * `
-                       -requires Microsoft.Component.MSBuild `
-                       -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
-
-          if (-not $msbuild -or !(Test-Path $msbuild)) {
-            Write-Host "::error::Could not locate MSBuild.exe via vswhere"
-            & $vswhere -latest -products * -format value
-            exit 1
-          }
-
-          Write-Host "Using MSBuild: $msbuild"
-          & $msbuild -version
-          "MSBUILD_PATH=$msbuild" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-      - name: Setup NuGet
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "8.0.x"
-
-      # Restore-only, keyed by the dispatch's cache_prefix. A cold run passes a
-      # unique prefix, so it misses like an upstream PR build, and never saves.
-      - name: Cache NuGet Packages
-        id: nuget-cache
-        uses: actions/cache/restore@v4
-        with:
-          key: ${{ inputs.cache_prefix }}-nuget-${{ runner.os }}-${{ hashFiles('**/*.sln', '**/packages.config') }}
-          path: ~/.nuget/packages
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -267,6 +231,150 @@ jobs:
         if: hashFiles('Rock.Frontend.Styles/package-lock.json') != '' && steps.jsout-styles.outputs.cache-hit != 'true'
         working-directory: Rock.Frontend.Styles
         run: npm run build
+
+      - name: Upload JS outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: e6-js-outputs-${{ inputs.experiment_id }}-${{ inputs.cache_mode }}-${{ inputs.rep }}
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            RockWeb/Scripts/Rock/realtime.js
+            RockWeb/Scripts/Rock/realtime.js.map
+            RockWeb/Scripts/Rock/plyr.js
+            RockWeb/Scripts/Rock/plyr.js.map
+            RockWeb/Scripts/Rock/streamchat.js
+            RockWeb/Scripts/Rock/streamchat.js.map
+            RockWeb/Scripts/Rock/Monaco
+            RockWeb/Scripts/Rock/UI/structuredcontenteditor
+            Rock.JavaScript.Obsidian/dist
+            RockWeb/Obsidian
+            Rock.JavaScript.Obsidian.Blocks/dist
+            RockWeb/Obsidian/Blocks
+            Rock.Frontend.Styles/dist
+            RockWeb/Styles/styles-v2
+            RockWeb/Themes/NextGenCheckin
+            RockWeb/Themes/RockManagerNextGen
+            RockWeb/Themes/RockNextGen
+
+      - name: Save npm download folder (seed runs only)
+        if: inputs.save_cache && steps.js-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.npm-key.outputs.dir }}
+          key: ${{ steps.js-cache.outputs.cache-primary-key }}
+
+      - name: Save Rock.JavaScript build outputs (seed runs only)
+        if: inputs.save_cache && steps.jsout-js.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            RockWeb/Scripts/Rock/realtime.js
+            RockWeb/Scripts/Rock/realtime.js.map
+            RockWeb/Scripts/Rock/plyr.js
+            RockWeb/Scripts/Rock/plyr.js.map
+            RockWeb/Scripts/Rock/streamchat.js
+            RockWeb/Scripts/Rock/streamchat.js.map
+            RockWeb/Scripts/Rock/Monaco
+          key: ${{ steps.jsout-js.outputs.cache-primary-key }}
+
+      - name: Save Rock.JavaScript.EditorJs build outputs (seed runs only)
+        if: inputs.save_cache && steps.jsout-editorjs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            RockWeb/Scripts/Rock/UI/structuredcontenteditor
+          key: ${{ steps.jsout-editorjs.outputs.cache-primary-key }}
+
+      - name: Save Rock.JavaScript.Obsidian build outputs (seed runs only)
+        if: inputs.save_cache && steps.jsout-obsidian.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Rock.JavaScript.Obsidian/dist
+            RockWeb/Obsidian
+            !RockWeb/Obsidian/Blocks
+          key: ${{ steps.jsout-obsidian.outputs.cache-primary-key }}
+
+      - name: Save Rock.JavaScript.Obsidian.Blocks build outputs (seed runs only)
+        if: inputs.save_cache && steps.jsout-blocks.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Rock.JavaScript.Obsidian.Blocks/dist
+            RockWeb/Obsidian/Blocks
+          key: ${{ steps.jsout-blocks.outputs.cache-primary-key }}
+
+      - name: Save Rock.Frontend.Styles build outputs (seed runs only)
+        if: inputs.save_cache && hashFiles('Rock.Frontend.Styles/package-lock.json') != '' && steps.jsout-styles.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Rock.Frontend.Styles/dist
+            RockWeb/Styles/styles-v2
+            RockWeb/Themes/NextGenCheckin
+            RockWeb/Themes/RockManagerNextGen
+            RockWeb/Themes/RockNextGen
+          key: ${{ steps.jsout-styles.outputs.cache-primary-key }}
+
+  dotnet:
+    name: Build .NET (parallel)
+    needs: guard
+    if: github.repository == 'justinpbarnett/Rock'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PR_NUMBER: "0"
+      HEAD_SHA: ${{ github.sha }}
+      HOST_NAME: autoresearch.invalid
+      ARTIFACT_SLUG: autoresearch
+      PR_TEST_GCS_BUCKET: none-autoresearch
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 10
+
+      - name: Setup Git CRLF
+        run: git config --global core.autocrlf true
+
+      # The runner image moves Visual Studio between major versions (the install
+      # root went 2022 -> 18), so pinning the version folder silently rots. Only
+      # vswhere.exe has a stable location; ask it where MSBuild actually landed.
+      # Runs before the npm builds so a bad image fails in seconds, not minutes.
+      - name: Locate MSBuild
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (!(Test-Path $vswhere)) { throw "vswhere.exe not found at $vswhere" }
+
+          $msbuild = & $vswhere -latest -products * `
+                       -requires Microsoft.Component.MSBuild `
+                       -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+
+          if (-not $msbuild -or !(Test-Path $msbuild)) {
+            Write-Host "::error::Could not locate MSBuild.exe via vswhere"
+            & $vswhere -latest -products * -format value
+            exit 1
+          }
+
+          Write-Host "Using MSBuild: $msbuild"
+          & $msbuild -version
+          "MSBUILD_PATH=$msbuild" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Setup NuGet
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      # Restore-only, keyed by the dispatch's cache_prefix. A cold run passes a
+      # unique prefix, so it misses like an upstream PR build, and never saves.
+      - name: Cache NuGet Packages
+        id: nuget-cache
+        uses: actions/cache/restore@v4
+        with:
+          key: ${{ inputs.cache_prefix }}-nuget-${{ runner.os }}-${{ hashFiles('**/*.sln', '**/packages.config') }}
+          path: ~/.nuget/packages
 
       - name: Move Plugins Folder
         run: |
@@ -554,6 +662,70 @@ jobs:
         run: |
           if (Test-Path RockWeb\tsconfig.json) { Remove-Item RockWeb\tsconfig.json -Force }
 
+      - name: Write refresh counts for assemble
+        run: |
+          @(
+            "RESOLVED_REFRESH_COUNT=$env:RESOLVED_REFRESH_COUNT"
+            "UNRESOLVED_REFRESH_COUNT=$env:UNRESOLVED_REFRESH_COUNT"
+          ) | Set-Content e6-dotnet-meta.txt
+          Get-Content e6-dotnet-meta.txt
+
+      - name: Upload built RockWeb
+        uses: actions/upload-artifact@v4
+        with:
+          name: e6-rockweb-built-${{ inputs.experiment_id }}-${{ inputs.cache_mode }}-${{ inputs.rep }}
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            RockWeb
+            e6-dotnet-meta.txt
+
+      - name: Save NuGet cache (seed runs only)
+        if: inputs.save_cache && steps.nuget-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ inputs.cache_prefix }}-nuget-${{ runner.os }}-${{ hashFiles('**/*.sln', '**/packages.config') }}
+          path: ~/.nuget/packages
+
+  assemble:
+    name: Assemble and package RockWeb
+    needs: [js, dotnet]
+    if: github.repository == 'justinpbarnett/Rock'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PR_NUMBER: "0"
+      HEAD_SHA: ${{ github.sha }}
+      HOST_NAME: autoresearch.invalid
+      ARTIFACT_SLUG: autoresearch
+      PR_TEST_GCS_BUCKET: none-autoresearch
+    steps:
+      # Do not check out the repo at the workspace root. A root checkout would
+      # put committed RockWeb files back (for example tsconfig.json, which the
+      # .NET job deletes) and download-artifact only adds or overwrites, so
+      # extras would leak into the zip. The packaging script zips RockWeb only
+      # and does not need a git work tree; scripts still come from the
+      # workflow_sha checkout below.
+      - name: Download built RockWeb
+        uses: actions/download-artifact@v4
+        with:
+          name: e6-rockweb-built-${{ inputs.experiment_id }}-${{ inputs.cache_mode }}-${{ inputs.rep }}
+          path: .
+
+      - name: Download JS outputs
+        uses: actions/download-artifact@v4
+        with:
+          name: e6-js-outputs-${{ inputs.experiment_id }}-${{ inputs.cache_mode }}-${{ inputs.rep }}
+          path: .
+
+      - name: Load refresh counts
+        run: |
+          if (!(Test-Path e6-dotnet-meta.txt)) { throw "e6-dotnet-meta.txt missing from the .NET artifact" }
+          Get-Content e6-dotnet-meta.txt | ForEach-Object {
+            Write-Host $_
+            $_ | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+
       # Gating on Rock.dll alone let artifacts ship that were missing Obsidian
       # blocks, the REST API, or migrations -- each of which yields a site that
       # boots and then fails at the first page load. Check everything RockWeb
@@ -719,70 +891,3 @@ jobs:
           name: manifest-${{ inputs.experiment_id }}-${{ inputs.cache_mode }}-${{ inputs.rep }}
           path: manifest.tsv
           retention-days: 14
-
-      - name: Save NuGet cache (seed runs only)
-        if: inputs.save_cache && steps.nuget-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          key: ${{ inputs.cache_prefix }}-nuget-${{ runner.os }}-${{ hashFiles('**/*.sln', '**/packages.config') }}
-          path: ~/.nuget/packages
-
-      - name: Save npm download folder (seed runs only)
-        if: inputs.save_cache && steps.js-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ steps.npm-key.outputs.dir }}
-          key: ${{ steps.js-cache.outputs.cache-primary-key }}
-
-      - name: Save Rock.JavaScript build outputs (seed runs only)
-        if: inputs.save_cache && steps.jsout-js.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            RockWeb/Scripts/Rock/realtime.js
-            RockWeb/Scripts/Rock/realtime.js.map
-            RockWeb/Scripts/Rock/plyr.js
-            RockWeb/Scripts/Rock/plyr.js.map
-            RockWeb/Scripts/Rock/streamchat.js
-            RockWeb/Scripts/Rock/streamchat.js.map
-            RockWeb/Scripts/Rock/Monaco
-          key: ${{ steps.jsout-js.outputs.cache-primary-key }}
-
-      - name: Save Rock.JavaScript.EditorJs build outputs (seed runs only)
-        if: inputs.save_cache && steps.jsout-editorjs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            RockWeb/Scripts/Rock/UI/structuredcontenteditor
-          key: ${{ steps.jsout-editorjs.outputs.cache-primary-key }}
-
-      - name: Save Rock.JavaScript.Obsidian build outputs (seed runs only)
-        if: inputs.save_cache && steps.jsout-obsidian.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            Rock.JavaScript.Obsidian/dist
-            RockWeb/Obsidian
-            !RockWeb/Obsidian/Blocks
-          key: ${{ steps.jsout-obsidian.outputs.cache-primary-key }}
-
-      - name: Save Rock.JavaScript.Obsidian.Blocks build outputs (seed runs only)
-        if: inputs.save_cache && steps.jsout-blocks.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            Rock.JavaScript.Obsidian.Blocks/dist
-            RockWeb/Obsidian/Blocks
-          key: ${{ steps.jsout-blocks.outputs.cache-primary-key }}
-
-      - name: Save Rock.Frontend.Styles build outputs (seed runs only)
-        if: inputs.save_cache && hashFiles('Rock.Frontend.Styles/package-lock.json') != '' && steps.jsout-styles.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            Rock.Frontend.Styles/dist
-            RockWeb/Styles/styles-v2
-            RockWeb/Themes/NextGenCheckin
-            RockWeb/Themes/RockManagerNextGen
-            RockWeb/Themes/RockNextGen
-          key: ${{ steps.jsout-styles.outputs.cache-primary-key }}
