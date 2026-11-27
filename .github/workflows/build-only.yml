@@ -307,6 +307,7 @@ jobs:
         timeout-minutes: 30
         run: |
           $msbuild = $env:MSBUILD_PATH
+          Write-Host "NUMBER_OF_PROCESSORS=$env:NUMBER_OF_PROCESSORS"
           $advisoryFailures = @()
 
           function Invoke-Build {
@@ -334,19 +335,20 @@ jobs:
             exit $code
           }
 
-          Invoke-Build -Project "DotLiquid\DotLiquid.csproj"
-
+          # E4: one MSBuild invocation with /m over a generated traversal of the
+          # same project set as before (DotLiquid, core, Rock, and Rock.* except
+          # the existing excludes). Tests are included, not skipped; they stay
+          # advisory via ContinueOnError. Plugins still build afterward because
+          # they need Rock.dll in a temp refs folder and SolutionDir, and they
+          # are advisory.
           $coreProjects = @(
+            "DotLiquid\DotLiquid.csproj",
             "Rock.Enums\Rock.Enums.csproj",
             "Rock.Common\Rock.Common.csproj",
             "Rock.Version\Rock.Version.csproj",
-            "Rock.ViewModels\Rock.ViewModels.csproj"
+            "Rock.ViewModels\Rock.ViewModels.csproj",
+            "Rock\Rock.csproj"
           )
-          foreach ($project in $coreProjects) {
-            if (Test-Path $project) { Invoke-Build -Project $project }
-          }
-
-          Invoke-Build -Project "Rock\Rock.csproj" -ExtraArgs @("/m:4")
 
           # Rock.Mandrill is excluded to keep this list identical to the one on
           # passion-19.3.4, so the trunk cutover is a version bump and nothing else.
@@ -371,10 +373,48 @@ jobs:
             $include
           }
 
+          $required = New-Object System.Collections.Generic.List[string]
+          $advisory = New-Object System.Collections.Generic.List[string]
+          foreach ($project in $coreProjects) {
+            if (Test-Path $project) { $required.Add((Resolve-Path $project).Path) }
+          }
           foreach ($project in $rockProjects) {
-            # Test assemblies are never served by the site, so they stay advisory.
-            $isTestProject = $project.Name -like "*Tests*"
-            Invoke-Build -Project $project.FullName -ExtraArgs @("/m:4") -Advisory:$isTestProject
+            $path = $project.FullName
+            if ($project.Name -like "*Tests*") { $advisory.Add($path) }
+            else { $required.Add($path) }
+          }
+
+          function Escape-MsbuildItem([string]$path) {
+            return ($path -replace '&', '&amp;' -replace '"', '&quot;' -replace '<', '&lt;' -replace '>', '&gt;')
+          }
+
+          $reqItems = ($required | ForEach-Object { '    <Required Include="{0}" />' -f (Escape-MsbuildItem $_) })
+          $advItems = ($advisory | ForEach-Object { '    <Advisory Include="{0}" />' -f (Escape-MsbuildItem $_) })
+          $travPath = Join-Path $env:TEMP "autoresearch-traversal.proj"
+          $travLines = @()
+          $travLines += '<Project DefaultTargets="Build" ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">'
+          $travLines += '  <ItemGroup>'
+          $travLines += $reqItems
+          $travLines += '  </ItemGroup>'
+          $travLines += '  <ItemGroup>'
+          $travLines += $advItems
+          $travLines += '  </ItemGroup>'
+          $travLines += '  <Target Name="Build">'
+          $travLines += '    <MSBuild Projects="@(Required)" BuildInParallel="true" Properties="Configuration=Release" />'
+          $travLines += '    <MSBuild Projects="@(Advisory)" BuildInParallel="true" Properties="Configuration=Release" ContinueOnError="ErrorAndContinue">'
+          $travLines += '      <Output TaskParameter="TargetOutputs" ItemName="_AdvisoryBuilt" />'
+          $travLines += '    </MSBuild>'
+          $travLines += '  </Target>'
+          $travLines += '</Project>'
+          [System.IO.File]::WriteAllLines($travPath, $travLines)
+          Write-Host "E4 traversal required=$($required.Count) advisory=$($advisory.Count) path=$travPath"
+          Write-Host "::group::MSBuild traversal /m"
+          & $msbuild $travPath /m /p:Configuration=Release /verbosity:minimal
+          $code = $LASTEXITCODE
+          Write-Host "::endgroup::"
+          if ($code -ne 0) {
+            Write-Host "::error::Traversal MSBuild failed (exit $code)."
+            exit $code
           }
 
           $pluginProjects = Get-ChildItem "C:\Plugins\**\*.csproj" -Recurse
