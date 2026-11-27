@@ -307,6 +307,7 @@ jobs:
         timeout-minutes: 30
         run: |
           $msbuild = $env:MSBUILD_PATH
+          Write-Host "NUMBER_OF_PROCESSORS=$env:NUMBER_OF_PROCESSORS"
           $advisoryFailures = @()
 
           function Invoke-Build {
@@ -318,7 +319,9 @@ jobs:
 
             $name = Split-Path $Project -Leaf
             Write-Host "::group::Building $name"
-            & $msbuild $Project /p:Configuration=Release /verbosity:minimal @ExtraArgs
+            # E3: /m on every project (was only /m:4 on Rock and Rock.*).
+            # /m with no count uses all processors; /m:4 is a no-op on 4-core runners.
+            & $msbuild $Project /m /p:Configuration=Release /verbosity:minimal @ExtraArgs
             $code = $LASTEXITCODE
             Write-Host "::endgroup::"
 
@@ -346,7 +349,7 @@ jobs:
             if (Test-Path $project) { Invoke-Build -Project $project }
           }
 
-          Invoke-Build -Project "Rock\Rock.csproj" -ExtraArgs @("/m:4")
+          Invoke-Build -Project "Rock\Rock.csproj"
 
           # Rock.Mandrill is excluded to keep this list identical to the one on
           # passion-19.3.4, so the trunk cutover is a version bump and nothing else.
@@ -374,7 +377,7 @@ jobs:
           foreach ($project in $rockProjects) {
             # Test assemblies are never served by the site, so they stay advisory.
             $isTestProject = $project.Name -like "*Tests*"
-            Invoke-Build -Project $project.FullName -ExtraArgs @("/m:4") -Advisory:$isTestProject
+            Invoke-Build -Project $project.FullName -Advisory:$isTestProject
           }
 
           $pluginProjects = Get-ChildItem "C:\Plugins\**\*.csproj" -Recurse
