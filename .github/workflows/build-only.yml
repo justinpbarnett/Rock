@@ -236,6 +236,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e6-js-outputs-${{ inputs.experiment_id }}-${{ inputs.cache_mode }}-${{ inputs.rep }}
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
           path: |
@@ -674,6 +675,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e6-rockweb-built-${{ inputs.experiment_id }}-${{ inputs.cache_mode }}-${{ inputs.rep }}
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
           path: |
