@@ -58,6 +58,10 @@ jobs:
 
   # E6: JS and .NET run as parallel Windows jobs; assemble merges
   # their outputs and keeps the same verify + package + manifest gate.
+  # E7: inside the JS job, independent packages (Rock.JavaScript,
+  # EditorJs, Styles) overlap with the Obsidian install+build, and the
+  # Blocks npm install may start before Obsidian finishes. The Blocks
+  # *build* still waits for Obsidian, which it imports types from.
   js:
     name: Build JavaScript (parallel)
     needs: guard
@@ -125,16 +129,6 @@ jobs:
             RockWeb/Scripts/Rock/Monaco
           key: "${{ inputs.cache_prefix }}-jsout-javascript-${{ runner.os }}-${{ hashFiles('Rock.JavaScript/**', '!Rock.JavaScript/node_modules/**', '!Rock.JavaScript/**/.cache/**', '!Rock.JavaScript/bin/**', '!Rock.JavaScript/obj/**') }}"
 
-      - name: Install Rock.JavaScript Dependencies
-        if: steps.jsout-js.outputs.cache-hit != 'true'
-        working-directory: Rock.JavaScript
-        run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
-
-      - name: Build Rock.JavaScript
-        if: steps.jsout-js.outputs.cache-hit != 'true'
-        working-directory: Rock.JavaScript
-        run: npm run build
-
       - name: Restore Rock.JavaScript.EditorJs build outputs
         id: jsout-editorjs
         uses: actions/cache/restore@v4
@@ -142,16 +136,6 @@ jobs:
           path: |
             RockWeb/Scripts/Rock/UI/structuredcontenteditor
           key: "${{ inputs.cache_prefix }}-jsout-editorjs-${{ runner.os }}-${{ hashFiles('Rock.JavaScript.EditorJs/**', '!Rock.JavaScript.EditorJs/node_modules/**', '!Rock.JavaScript.EditorJs/**/.cache/**', '!Rock.JavaScript.EditorJs/bin/**', '!Rock.JavaScript.EditorJs/obj/**') }}"
-
-      - name: Install Rock.JavaScript.EditorJs Dependencies
-        if: steps.jsout-editorjs.outputs.cache-hit != 'true'
-        working-directory: Rock.JavaScript.EditorJs
-        run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
-
-      - name: Build Rock.JavaScript.EditorJs
-        if: steps.jsout-editorjs.outputs.cache-hit != 'true'
-        working-directory: Rock.JavaScript.EditorJs
-        run: npm run build
 
       - name: Restore Rock.JavaScript.Obsidian build outputs
         id: jsout-obsidian
@@ -163,20 +147,11 @@ jobs:
             !RockWeb/Obsidian/Blocks
           key: "${{ inputs.cache_prefix }}-jsout-obsidian-${{ runner.os }}-${{ hashFiles('Rock.JavaScript.Obsidian/**', '!Rock.JavaScript.Obsidian/node_modules/**', '!Rock.JavaScript.Obsidian/dist/**', '!Rock.JavaScript.Obsidian/**/.cache/**', '!Rock.JavaScript.Obsidian/coverage/**', '!Rock.JavaScript.Obsidian/bin/**', '!Rock.JavaScript.Obsidian/obj/**') }}"
 
-      - name: Install Rock.JavaScript.Obsidian Dependencies
-        if: steps.jsout-obsidian.outputs.cache-hit != 'true'
-        working-directory: Rock.JavaScript.Obsidian
-        run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
-
-      - name: Build Rock.JavaScript.Obsidian
-        if: steps.jsout-obsidian.outputs.cache-hit != 'true'
-        working-directory: Rock.JavaScript.Obsidian
-        run: npm run build
-
       # The compiled .obs.js block files are NOT committed to the repo (0 tracked
       # files under RockWeb/Obsidian/Blocks), so without this the artifact ships a
-      # site with no Obsidian blocks at all. Must run after Rock.JavaScript.Obsidian,
-      # which it imports its framework types from.
+      # site with no Obsidian blocks at all. Must *build* after Rock.JavaScript.Obsidian,
+      # which it imports its framework types from. The restore and npm install can
+      # still run earlier; only the Blocks build is sequenced after Obsidian.
       - name: Restore Rock.JavaScript.Obsidian.Blocks build outputs
         id: jsout-blocks
         uses: actions/cache/restore@v4
@@ -185,16 +160,6 @@ jobs:
             Rock.JavaScript.Obsidian.Blocks/dist
             RockWeb/Obsidian/Blocks
           key: "${{ inputs.cache_prefix }}-jsout-blocks-${{ runner.os }}-${{ hashFiles('Rock.JavaScript.Obsidian.Blocks/**', '!Rock.JavaScript.Obsidian.Blocks/node_modules/**', '!Rock.JavaScript.Obsidian.Blocks/dist/**', '!Rock.JavaScript.Obsidian.Blocks/**/.cache/**', '!Rock.JavaScript.Obsidian.Blocks/coverage/**', '!Rock.JavaScript.Obsidian.Blocks/bin/**', '!Rock.JavaScript.Obsidian.Blocks/obj/**', 'Rock.JavaScript.Obsidian/**', '!Rock.JavaScript.Obsidian/node_modules/**', '!Rock.JavaScript.Obsidian/dist/**', '!Rock.JavaScript.Obsidian/**/.cache/**', '!Rock.JavaScript.Obsidian/coverage/**') }}"
-
-      - name: Install Rock.JavaScript.Obsidian.Blocks Dependencies
-        if: steps.jsout-blocks.outputs.cache-hit != 'true'
-        working-directory: Rock.JavaScript.Obsidian.Blocks
-        run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
-
-      - name: Build Rock.JavaScript.Obsidian.Blocks
-        if: steps.jsout-blocks.outputs.cache-hit != 'true'
-        working-directory: Rock.JavaScript.Obsidian.Blocks
-        run: npm run build
 
       # Same trap as the Obsidian blocks above, and it only appeared in v19. Under
       # 18.4.1 the generated CSS under RockWeb/Styles/styles-v2/ was committed (178
@@ -222,15 +187,115 @@ jobs:
             RockWeb/Themes/RockNextGen
           key: "${{ inputs.cache_prefix }}-jsout-styles-themes-${{ runner.os }}-${{ hashFiles('Rock.Frontend.Styles/**', '!Rock.Frontend.Styles/node_modules/**', '!Rock.Frontend.Styles/dist/**', '!Rock.Frontend.Styles/obj/**') }}"
 
-      - name: Install Rock.Frontend.Styles Dependencies
-        if: hashFiles('Rock.Frontend.Styles/package-lock.json') != '' && steps.jsout-styles.outputs.cache-hit != 'true'
-        working-directory: Rock.Frontend.Styles
-        run: npm ci --prefer-offline --cache "${{ steps.npm-key.outputs.dir }}"
+      - name: Build JavaScript packages (overlapped)
+        env:
+          NPM_CACHE_DIR: ${{ steps.npm-key.outputs.dir }}
+          HIT_JS: ${{ steps.jsout-js.outputs.cache-hit }}
+          HIT_EDITOR: ${{ steps.jsout-editorjs.outputs.cache-hit }}
+          HIT_OBSIDIAN: ${{ steps.jsout-obsidian.outputs.cache-hit }}
+          HIT_BLOCKS: ${{ steps.jsout-blocks.outputs.cache-hit }}
+          HIT_STYLES: ${{ steps.jsout-styles.outputs.cache-hit }}
+          STYLES_PRESENT: ${{ hashFiles('Rock.Frontend.Styles/package-lock.json') != '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $temp = $env:RUNNER_TEMP
+          if (-not $temp) { $temp = [System.IO.Path]::GetTempPath() }
+          $helper = Join-Path $temp 'e7-pkg.ps1'
+          $mutexName = 'Global\autoresearch-npm-ci'
+          $root = (Get-Location).Path
+          $cache = $env:NPM_CACHE_DIR
 
-      - name: Build Rock.Frontend.Styles
-        if: hashFiles('Rock.Frontend.Styles/package-lock.json') != '' && steps.jsout-styles.outputs.cache-hit != 'true'
-        working-directory: Rock.Frontend.Styles
-        run: npm run build
+          $helperLines = @(
+            'param($Dir, $Cache, $MutexName, $DoCi, $DoBuild, $Log)',
+            '$ErrorActionPreference = ''Stop''',
+            'function Log($m) {',
+            '  $line = ''{0} {1}'' -f (Get-Date -Format ''o''), $m',
+            '  Add-Content -Path $Log -Value $line',
+            '  Write-Host $line',
+            '}',
+            'Set-Location $Dir',
+            'if ($DoCi -eq ''1'') {',
+            '  $m = [System.Threading.Mutex]::new($false, $MutexName)',
+            '  try {',
+            '    Log "waiting for npm ci mutex in $Dir"',
+            '    [void]$m.WaitOne()',
+            '    Log "npm ci start $Dir"',
+            '    & npm ci --prefer-offline --cache $Cache',
+            '    if ($LASTEXITCODE -ne 0) { throw "npm ci failed ($LASTEXITCODE) in $Dir" }',
+            '    Log "npm ci done $Dir"',
+            '  } finally {',
+            '    [void]$m.ReleaseMutex()',
+            '    $m.Dispose()',
+            '  }',
+            '}',
+            'if ($DoBuild -eq ''1'') {',
+            '  Log "npm run build start $Dir"',
+            '  & npm run build',
+            '  if ($LASTEXITCODE -ne 0) { throw "npm run build failed ($LASTEXITCODE) in $Dir" }',
+            '  Log "npm run build done $Dir"',
+            '}'
+          )
+          Set-Content -Path $helper -Value $helperLines -Encoding utf8NoBOM
+
+          $procs = [System.Collections.Generic.List[object]]::new()
+          function Start-Pkg([string]$name, [string]$rel, [string]$hit, [bool]$doCi, [bool]$doBuild) {
+            if ($hit -eq 'true') {
+              Write-Host "Skip $name (cache hit)"
+              return
+            }
+            if (-not $doCi -and -not $doBuild) { return }
+            $dir = Join-Path $root $rel
+            $log = Join-Path $temp "e7-$name.log"
+            foreach ($f in @($log, ($log + '.out'), ($log + '.err'))) {
+              if (Test-Path $f) { Remove-Item $f -Force }
+            }
+            $arg = @(
+              '-NoProfile', '-File', $helper,
+              '-Dir', $dir,
+              '-Cache', $cache,
+              '-MutexName', $mutexName,
+              '-DoCi', $(if ($doCi) { '1' } else { '0' }),
+              '-DoBuild', $(if ($doBuild) { '1' } else { '0' }),
+              '-Log', $log
+            )
+            Write-Host "Start $name in $dir (ci=$doCi build=$doBuild)"
+            $p = Start-Process -FilePath 'pwsh' -ArgumentList $arg -WorkingDirectory $dir -PassThru -WindowStyle Hidden -RedirectStandardOutput ($log + '.out') -RedirectStandardError ($log + '.err')
+            $script:procs.Add([pscustomobject]@{ Name = $name; Proc = $p; Log = $log })
+          }
+
+          function Wait-Pkg($items) {
+            foreach ($item in @($items)) {
+              if (-not $item) { continue }
+              $item.Proc.WaitForExit()
+              $code = $item.Proc.ExitCode
+              Write-Host "===== $($item.Name) log (exit $code) ====="
+              foreach ($f in @($item.Log, ($item.Log + '.out'), ($item.Log + '.err'))) {
+                if (Test-Path $f) { Get-Content $f | Write-Host }
+              }
+              if ($code -ne 0) { throw "$($item.Name) failed with exit code $code" }
+            }
+          }
+
+          # Start Obsidian first so it wins the npm-ci mutex (longest install).
+          Start-Pkg 'obsidian' 'Rock.JavaScript.Obsidian' $env:HIT_OBSIDIAN $true $true
+          Start-Sleep -Milliseconds 200
+          Start-Pkg 'javascript' 'Rock.JavaScript' $env:HIT_JS $true $true
+          Start-Pkg 'editorjs' 'Rock.JavaScript.EditorJs' $env:HIT_EDITOR $true $true
+          if ($env:STYLES_PRESENT -eq 'true') {
+            Start-Pkg 'styles' 'Rock.Frontend.Styles' $env:HIT_STYLES $true $true
+          } else {
+            Write-Host 'Skip styles (package not present)'
+          }
+          # Blocks install can overlap; Blocks build waits for Obsidian.
+          Start-Pkg 'blocks-ci' 'Rock.JavaScript.Obsidian.Blocks' $env:HIT_BLOCKS $true $false
+
+          $firstWave = @($procs)
+          Wait-Pkg $firstWave
+
+          Start-Pkg 'blocks-build' 'Rock.JavaScript.Obsidian.Blocks' $env:HIT_BLOCKS $false $true
+          $buildWave = @($procs | Where-Object { $_.Name -eq 'blocks-build' })
+          Wait-Pkg $buildWave
+          Write-Host 'E7 overlapped JS packages finished'
 
       - name: Upload JS outputs
         uses: actions/upload-artifact@v4
@@ -494,7 +559,7 @@ jobs:
           }
 
           function Escape-MsbuildItem([string]$path) {
-            return ($path -replace '&', '&amp;' -replace '"', '&quot;' -replace '<', '&lt;' -replace '>', '&gt;')
+            return ($path -replace '&', '&' -replace '"', '"' -replace '<', '<' -replace '>', '>')
           }
 
           $reqItems = ($required | ForEach-Object { '    <Required Include="{0}" />' -f (Escape-MsbuildItem $_) })
